@@ -44,9 +44,9 @@ export function LoginPage() {
             <div className="grid h-10 w-10 place-items-center rounded bg-brand text-white"><Bot size={22} /></div>
             <span className="font-semibold">Unified AI Platform</span>
           </div>
-          <h1 className="text-4xl font-semibold leading-tight lg:text-5xl">Private enterprise ChatGPT for Confluence and Jira knowledge.</h1>
+          <h1 className="text-4xl font-semibold leading-tight lg:text-5xl">Knowledge Assistant for Confluence and Jira</h1>
           <p className="mt-5 max-w-2xl text-base text-slate-600 dark:text-slate-400">
-            Ask natural-language questions, retrieve source-grounded answers, review citations, and let admins manage users, roles, MCP servers, sync jobs, audit logs, and usage.
+            Ask natural-language questions, retrieve source-grounded answers, review citations, and much more.
           </p>
           <div className="mt-8 grid gap-4 md:grid-cols-3">
             <Feature icon={<Search size={19} />} title="Grounded Q&A" text="Answers are constrained to indexed enterprise sources." />

@@ -26,6 +26,15 @@ async function request(path, options = {}) {
   return response.json();
 }
 
+function query(params) {
+  const search = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== "") search.set(key, value);
+  });
+  const text = search.toString();
+  return text ? `?${text}` : "";
+}
+
 export const api = {
   async login(email, password) {
     const result = await request("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
@@ -53,17 +62,19 @@ export const api = {
   syncSource: (sourceId) => request(`/sources/${sourceId}/sync`, { method: "POST" }),
   syncJobs: () => request("/sources/sync-jobs"),
   usage: () => request("/admin/usage"),
-  auditLogs: () => request("/admin/audit-logs")
+  auditLogs: (params = {}) => request(`/admin/audit-logs${query(params)}`),
+  auditExportUrl: (params = {}) => `${API_BASE}/admin/audit-logs/export${query(params)}`,
+  adminFeedback: (params = {}) => request(`/admin/feedback${query(params)}`)
 };
 
-export async function streamChat(question, conversationId, handlers) {
+export async function streamChat(question, conversationId, sourceTypes, handlers) {
   const response = await fetch(`${API_BASE}/chat/stream`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       ...(tokenStore.access ? { Authorization: `Bearer ${tokenStore.access}` } : {})
     },
-    body: JSON.stringify({ question, conversation_id: conversationId })
+    body: JSON.stringify({ question, conversation_id: conversationId, source_types: sourceTypes })
   });
   if (!response.ok || !response.body) throw new Error("Streaming request failed");
   const reader = response.body.getReader();

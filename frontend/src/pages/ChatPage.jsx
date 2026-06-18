@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { MessageSquarePlus, Send } from "lucide-react";
+import { BookOpen, Briefcase, CheckSquare, MessageSquarePlus, Send, SlidersHorizontal } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { api, streamChat } from "../services/api";
 import { MessageBubble } from "../components/MessageBubble";
@@ -10,6 +10,8 @@ export function ChatPage() {
   const [messages, setMessages] = useState([]);
   const [question, setQuestion] = useState("");
   const [loading, setLoading] = useState(false);
+  const [sourceTypes, setSourceTypes] = useState(["confluence", "jira"]);
+  const [composerHelp, setComposerHelp] = useState(false);
   const bottomRef = useRef(null);
   const [searchParams] = useSearchParams();
 
@@ -50,7 +52,7 @@ export function ChatPage() {
     let nextConversationId = activeId;
     let assistantId = "streaming";
     try {
-      await streamChat(asked, activeId, {
+      await streamChat(asked, activeId, sourceTypes, {
         onMeta(meta) {
           nextConversationId = meta.conversation_id;
           assistantId = meta.message_id;
@@ -96,12 +98,50 @@ export function ChatPage() {
           <div ref={bottomRef} />
         </div>
         <form onSubmit={submit} className="border-t border-line bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-          <div className="mx-auto flex max-w-4xl gap-3">
-            <textarea value={question} onChange={(event) => setQuestion(event.target.value)} rows={2} className="min-h-12 flex-1 resize-none rounded border border-line bg-white px-3 py-2 outline-none focus:border-brand dark:border-slate-700 dark:bg-slate-950" placeholder="Ask from Confluence or Jira..." />
-            <button disabled={loading} className="grid h-12 w-12 place-items-center rounded bg-brand text-white hover:bg-teal-800 disabled:opacity-50" title="Send"><Send size={18} /></button>
+          <div className="mx-auto max-w-4xl space-y-3">
+            <fieldset className="rounded border border-line bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-950" aria-label="Answer source filters">
+              <div className="mb-2 flex items-center justify-between gap-3">
+                <legend className="flex items-center gap-2 text-sm font-medium"><SlidersHorizontal size={16} /> Answer from</legend>
+                <button type="button" onClick={() => setComposerHelp(!composerHelp)} className="text-xs text-brand underline">Accessibility help</button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <SourceToggle icon={<BookOpen size={15} />} label="Confluence" value="confluence" selected={sourceTypes.includes("confluence")} onToggle={toggleSource} />
+                <SourceToggle icon={<Briefcase size={15} />} label="Jira" value="jira" selected={sourceTypes.includes("jira")} onToggle={toggleSource} />
+              </div>
+              {composerHelp && (
+                <p className="mt-2 text-xs text-slate-600 dark:text-slate-400" role="note">
+                  Use Tab to move through source filters, Space to toggle a source, and Enter or the send button to submit. At least one source should be selected for grounded answers.
+                </p>
+              )}
+            </fieldset>
+            <div className="flex gap-3">
+              <label className="sr-only" htmlFor="chat-question">Ask a question</label>
+              <textarea id="chat-question" value={question} onChange={(event) => setQuestion(event.target.value)} rows={2} className="min-h-12 flex-1 resize-none rounded border border-line bg-white px-3 py-2 outline-none focus:border-brand dark:border-slate-700 dark:bg-slate-950" placeholder="Ask from selected enterprise sources..." aria-describedby="source-filter-summary" />
+              <button disabled={loading || sourceTypes.length === 0} className="grid h-12 w-12 place-items-center rounded bg-brand text-white hover:bg-teal-800 disabled:opacity-50" title="Send" aria-label="Send question"><Send size={18} /></button>
+            </div>
+            <div id="source-filter-summary" className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400" aria-live="polite">
+              <CheckSquare size={14} /> Selected sources: {sourceTypes.length ? sourceTypes.join(", ") : "none"}
+            </div>
           </div>
         </form>
       </section>
     </div>
+  );
+
+  function toggleSource(value) {
+    setSourceTypes((current) => current.includes(value) ? current.filter((item) => item !== value) : [...current, value]);
+  }
+}
+
+function SourceToggle({ icon, label, value, selected, onToggle }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onToggle(value)}
+      aria-pressed={selected}
+      className={`inline-flex items-center gap-2 rounded border px-3 py-2 text-sm ${selected ? "border-brand bg-teal-50 text-brand dark:bg-teal-950" : "border-line bg-white hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"}`}
+    >
+      {icon} {label}
+    </button>
   );
 }

@@ -47,7 +47,7 @@ async def delete_conversation(conversation_id: UUID, user: User = Depends(get_cu
 @router.post("", response_model=ApiResponse[ChatResponse])
 async def ask(payload: ChatRequest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     try:
-        conversation, message = await RAGService().ask(db, user, payload.question, payload.conversation_id)
+        conversation, message = await RAGService().ask(db, user, payload.question, payload.conversation_id, payload.source_types)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     await audit(db, user.id, "chat.ask", "conversation", str(conversation.id))
@@ -57,7 +57,7 @@ async def ask(payload: ChatRequest, user: User = Depends(get_current_user), db: 
 
 @router.post("/stream")
 async def ask_stream(payload: ChatRequest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    conversation, message = await RAGService().ask(db, user, payload.question, payload.conversation_id)
+    conversation, message = await RAGService().ask(db, user, payload.question, payload.conversation_id, payload.source_types)
 
     async def events():
         yield f"data: {json.dumps({'type': 'meta', 'conversation_id': str(conversation.id), 'message_id': str(message.id)})}\n\n"

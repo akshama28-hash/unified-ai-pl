@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Activity, DatabaseZap, Edit2, Play, Plus, Save, ScrollText, Server, ShieldCheck, Trash2, Users, X } from "lucide-react";
+import { Activity, DatabaseZap, Download, Edit2, MessageCircleHeart, Play, Plus, Save, ScrollText, Search, Server, ShieldCheck, Trash2, Users, X } from "lucide-react";
 import { api } from "../services/api";
 
 export function AdminPage() {
@@ -7,6 +7,7 @@ export function AdminPage() {
   const nav = [
     ["overview", "Dashboard", ShieldCheck],
     ["users", "Users & Roles", Users],
+    ["feedback", "Feedback", MessageCircleHeart],
     ["mcp", "MCP Servers & Sync", Server],
     ["sources", "Source Config", DatabaseZap],
     ["audit", "Audit Logs", ScrollText]
@@ -31,11 +32,56 @@ export function AdminPage() {
         <div className="p-6">
           {tab === "overview" && <Overview />}
           {tab === "users" && <UsersRoles />}
+          {tab === "feedback" && <AdminFeedback />}
           {tab === "mcp" && <MCPServers />}
           {tab === "sources" && <SourcesSync />}
           {tab === "audit" && <Audit />}
         </div>
       </main>
+    </div>
+  );
+}
+
+function AdminFeedback() {
+  const [items, setItems] = useState([]);
+  const [rating, setRating] = useState("");
+  const [search, setSearch] = useState("");
+  const [total, setTotal] = useState(0);
+
+  async function load() {
+    const result = await api.adminFeedback({ rating, search, limit: 100 });
+    setItems(result.data.items);
+    setTotal(result.data.total);
+  }
+
+  useEffect(() => { void load(); }, []);
+
+  return (
+    <div className="space-y-5">
+      <Panel title="Feedback filters">
+        <div className="grid gap-3 md:grid-cols-[1fr_220px_auto] pt-5">
+          <label className="relative">
+            <Search className="absolute left-3 top-3 text-slate-400" size={16} />
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search user, comment, answer..." className="w-full rounded border border-line bg-white py-2 pl-9 pr-3 outline-none focus:border-brand dark:border-slate-700 dark:bg-slate-950" />
+          </label>
+          <select value={rating} onChange={(event) => setRating(event.target.value)} className="rounded border border-line bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950" aria-label="Feedback rating filter">
+            <option value="">All feedback</option>
+            <option value="helpful">Helpful</option>
+            <option value="needs_improvement">Needs improvement</option>
+          </select>
+          <button onClick={load} className="rounded bg-brand px-4 py-2 text-sm font-medium text-white">Apply</button>
+        </div>
+        <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">{total} feedback records found.</p>
+      </Panel>
+      <Panel title="All user feedback">
+        <Table headers={["User", "Rating", "Comment", "Answer excerpt", "Created"]} rows={items.map((item) => [
+          item.user_email,
+          <span key={item.id} className={`rounded px-2 py-1 text-xs font-medium ${item.rating > 0 ? "bg-teal-50 text-brand dark:bg-teal-950" : "bg-amber-50 text-accent dark:bg-amber-950"}`}>{item.rating > 0 ? "Helpful" : "Needs improvement"}</span>,
+          item.comment ?? "",
+          item.message_excerpt,
+          new Date(item.created_at).toLocaleString()
+        ])} />
+      </Panel>
     </div>
   );
 }
@@ -235,7 +281,7 @@ function SourcesSync() {
         </form>
       </Panel>
       <Panel title="Configured sources">
-        <Table headers={["Name", "Type", "MCP URL", "Enabled"]} rows={sources.map((source) => [source.name, source.type, source.mcp_server_url, source.is_enabled ? "Yes" : "No"])} />
+        <Table headers={["Name", "Type", "Base URL", "Enabled"]} rows={sources.map((source) => [source.name, source.type, source.base_url, source.is_enabled ? "Yes" : "No"])} />
       </Panel>
     </div>
   );
@@ -243,8 +289,58 @@ function SourcesSync() {
 
 function Audit() {
   const [logs, setLogs] = useState([]);
-  useEffect(() => { api.auditLogs().then((r) => setLogs(r.data.items)); }, []);
-  return <Panel title="Audit logs"><Table headers={["Action", "Resource", "Created"]} rows={logs.map((log) => [log.action, log.resource_type, new Date(log.created_at).toLocaleString()])} /></Panel>;
+  const [filters, setFilters] = useState({ action: "", resource_type: "", date_from: "", date_to: "" });
+  const [total, setTotal] = useState(0);
+
+  async function load() {
+    const result = await api.auditLogs({ ...filters, limit: 100 });
+    setLogs(result.data.items);
+    setTotal(result.data.total);
+  }
+
+  useEffect(() => { void load(); }, []);
+
+  function exportExcel() {
+    const url = api.auditExportUrl(filters);
+    const token = localStorage.getItem("access_token");
+    fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+      .then((response) => response.blob())
+      .then((blob) => {
+        const href = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = href;
+        link.download = "audit_logs.xlsx";
+        link.click();
+        URL.revokeObjectURL(href);
+      });
+  }
+
+  return (
+    <div className="space-y-5">
+      <Panel title="Audit filters">
+        <div className="grid gap-3 lg:grid-cols-[1fr_180px_190px_190px_auto_auto] pt-5">
+          <input value={filters.action} onChange={(event) => setFilters({ ...filters, action: event.target.value })} placeholder="Action contains..." className="rounded border border-line bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950" />
+          <select value={filters.resource_type} onChange={(event) => setFilters({ ...filters, resource_type: event.target.value })} className="rounded border border-line bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950" aria-label="Resource filter">
+            <option value="">All resources</option>
+            <option value="user">User</option>
+            <option value="role">Role</option>
+            <option value="conversation">Conversation</option>
+            <option value="message">Message</option>
+            <option value="source">Source</option>
+          </select>
+          <input type="datetime-local" value={filters.date_from} onChange={(event) => setFilters({ ...filters, date_from: event.target.value })} className="rounded border border-line bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950" aria-label="From date" />
+          <input type="datetime-local" value={filters.date_to} onChange={(event) => setFilters({ ...filters, date_to: event.target.value })} className="rounded border border-line bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950" aria-label="To date" />
+          <button onClick={load} className="rounded bg-brand px-4 py-2 text-sm font-medium text-white">Apply</button>
+          {/* <button onClick={exportExcel} className="inline-flex items-center justify-center gap-2 rounded border border-line px-4 py-2 text-sm hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"><Download size={16} /> Excel</button> */}
+        </div>
+        <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">{total} audit records found.</p>
+      </Panel>
+      <Panel title="Audit logs">
+        {/* <button onClick={exportExcel} className="inline-flex items-center justify-center gap-2 rounded border border-line px-4 py-2 text-sm hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"><Download size={16} /> Excel</button> */}
+        <Table headers={["Action", "Resource", "Resource ID", "Created"]} rows={logs.map((log) => [log.action, log.resource_type, log.resource_id ?? "", new Date(log.created_at).toLocaleString()])} />
+      </Panel>
+    </div>
+  );
 }
 
 function Actions({ editing, onSave, onCancel, onEdit, onDelete }) {

@@ -38,6 +38,7 @@ class ConversationDetail(ConversationRead):
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=8000)
     conversation_id: UUID | None = None
+    source_types: list[str] = Field(default_factory=list)
 
 
 class ChatResponse(BaseModel):
@@ -59,3 +60,14 @@ class FeedbackRead(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class AdminFeedbackRead(BaseModel):
+    id: UUID
+    user_id: UUID
+    user_email: str
+    message_id: UUID
+    message_excerpt: str
+    rating: int
+    comment: str | None
+    created_at: datetime

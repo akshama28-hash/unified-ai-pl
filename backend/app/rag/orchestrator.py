@@ -16,14 +16,16 @@ class RAGService:
         self.embeddings = EmbeddingService()
         self.llm = LLMService()
 
-    async def retrieve(self, db: AsyncSession, question: str, top_k: int = 6) -> list[tuple[DocumentChunk, Document]]:
+    async def retrieve(self, db: AsyncSession, question: str, top_k: int = 6, source_types: list[str] | None = None) -> list[tuple[DocumentChunk, Document]]:
         query_vector = (await self.embeddings.embed([question]))[0]
         stmt = select(DocumentChunk, Document).join(Document, Document.id == DocumentChunk.document_id)
+        if source_types:
+            stmt = stmt.where(Document.source_type.in_(source_types))
         rows = list((await db.execute(stmt)).all())
         rows.sort(key=lambda row: _cosine_distance(query_vector, row[0].embedding))
         return rows[:top_k]
 
-    async def ask(self, db: AsyncSession, user: User, question: str, conversation_id: UUID | None = None) -> tuple[Conversation, Message]:
+    async def ask(self, db: AsyncSession, user: User, question: str, conversation_id: UUID | None = None, source_types: list[str] | None = None) -> tuple[Conversation, Message]:
         if conversation_id:
             conversation = (
                 await db.execute(select(Conversation).where(Conversation.id == conversation_id, Conversation.user_id == user.id))
@@ -36,7 +38,7 @@ class RAGService:
             await db.flush()
 
         db.add(Message(conversation_id=conversation.id, role="user", content=question, citations=[]))
-        retrieved = await self.retrieve(db, question)
+        retrieved = await self.retrieve(db, question, source_types=source_types)
         context_blocks: list[str] = []
         citations: list[Citation] = []
         for chunk, doc in retrieved:
