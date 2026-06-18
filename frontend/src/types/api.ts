@@ -1,0 +1,11 @@
+export type Role = { id: string; name: string; description?: string };
+export type User = { id: string; email: string; full_name: string; is_active: boolean; roles: Role[]; created_at: string };
+export type Citation = { source_type: string; title: string; url: string; snippet: string };
+export type Message = { id: string; conversation_id: string; role: "user" | "assistant"; content: string; citations: Citation[]; created_at: string };
+export type Conversation = { id: string; title: string; created_at: string; updated_at: string };
+export type ConversationDetail = Conversation & { messages: Message[] };
+export type Source = { id: string; type: "confluence" | "jira"; name: string; base_url: string; mcp_server_url: string; config: Record<string, unknown>; is_enabled: boolean; last_synced_at?: string; created_at: string };
+export type SyncJob = { id: string; source_id?: string; status: string; documents_synced: number; chunks_indexed: number; error_message?: string; created_at: string };
+export type Feedback = { id: string; message_id: string; rating: number; comment?: string; created_at: string };
+export type Page<T> = { items: T[]; total: number; limit: number; offset: number };
+export type ApiResponse<T> = { data: T; message: string };

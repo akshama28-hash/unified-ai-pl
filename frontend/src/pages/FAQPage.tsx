@@ -1,0 +1,32 @@
+import { MessageSquareText } from "lucide-react";
+import { Link } from "react-router-dom";
+
+const questions = [
+  "What Jira issues are currently blocking the release?",
+  "Summarize the latest Confluence page about onboarding.",
+  "Which project risks were mentioned most recently?",
+  "What decisions were recorded for the current sprint?",
+  "Find setup instructions for the Unified AI Platform.",
+  "What open Jira tickets mention authentication?",
+  "Which Confluence pages discuss deployment or rollback?",
+  "Summarize recent support issues by priority."
+];
+
+export function FAQPage() {
+  return (
+    <div className="h-screen overflow-y-auto p-6">
+      <div className="mb-5">
+        <h1 className="text-lg font-semibold">FAQ Questions</h1>
+        <p className="text-sm text-slate-600">Use common enterprise knowledge prompts as a starting point for source-grounded answers.</p>
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        {questions.map((question) => (
+          <Link key={question} to={`/?question=${encodeURIComponent(question)}`} className="rounded-lg border border-line bg-white p-4 shadow-sm hover:border-brand">
+            <div className="mb-3 text-brand"><MessageSquareText size={20} /></div>
+            <div className="font-medium">{question}</div>
+          </Link>
+        ))}
+      </div>
+    </div>
+  );
+}
