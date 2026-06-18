@@ -1,14 +1,20 @@
 # Unified AI Platform
 
-Private enterprise knowledge assistant built with React, TypeScript, Tailwind CSS, FastAPI, PostgreSQL, Redis, JWT auth, and configurable Confluence/Jira MCP servers.
+The Unified AI Platform is an internal enterprise knowledge assistant that enables business users and administrators to search and ask natural-language questions across Confluence and Jira. The platform uses Retrieval-Augmented Generation (RAG) to ground generated answers in indexed enterprise content and returns citations to source documents, pages, issues or files. The backend is standardized on Python Fast APIs, while authentication for the current implementation is JWT-based with role-based access control.
 
 ## What Is Included
 
-- ChatGPT-style user console with login, new chat, chat history, streaming responses, markdown rendering, citations, and feedback.
-- Admin console for users, roles, MCP source configuration, Confluence/Jira setup, sync triggers, sync status, audit logs, and token usage analytics.
-- FastAPI backend with JWT access/refresh tokens, bcrypt password hashing, RBAC, paginated APIs, OpenAPI/Swagger, audit logging, token usage logging, RAG orchestration, and MCP client abstraction.
-- PostgreSQL schema and Alembic migration for users, roles, conversations, messages, sources, documents, chunks, JSON-stored embeddings, sync jobs, audit logs, feedback, and token usage.
-- Local development scripts for Windows PowerShell.
+- React + TypeScript + Tailwind web interface for standard users and administrators. 
+- Python Flask backend services with modular blueprints and service-layer separation. 
+- JWT authentication, refresh-token handling, session management and RBAC enforcement. 
+- Repository connectors for Confluence and Jira using read-only APIs. 
+- Scheduled and on-demand ingestion, metadata extraction, chunking and vector indexing. 
+- Global keyword search and semantic search across authorized repositories. 
+- AI chat experience with RAG, follow-up context, source citations and answer history. 
+- Transcript ingestion and tagging. 
+- AI-generated summaries, FAQs. 
+- Admin capabilities for users, roles, repositories, source sync, access configuration, AI parameters and audit/usage monitoring. 
+- PostgreSQL as primary relational database and pgvector as vector search store. 
 
 ## Local Prerequisites
 
@@ -46,10 +52,10 @@ Copy-Item .env.example .env
 Edit `.env` and set:
 
 ```env
-JWT_SECRET_KEY=change-this-to-a-long-random-value
+JWT_SECRET_KEY=
 OPENAI_API_KEY=
-CONFLUENCE_MCP_URL=http://localhost:8101
-JIRA_MCP_URL=http://localhost:8102
+CONFLUENCE_MCP_URL=http://localhost:8001
+JIRA_MCP_URL=http://localhost:8002
 ```
 
 The app can run without `OPENAI_API_KEY`; it uses deterministic local embeddings and a simple grounded fallback response for local testing.
