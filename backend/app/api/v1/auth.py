@@ -8,11 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user
 from app.core.config import settings
-from app.core.security import create_token, decode_token, verify_password
+from app.core.security import create_token, decode_token, hash_password, verify_password
 from app.db.session import get_db
-from app.models.user import User
+from app.models.user import Role, User
 from app.schemas.auth import LoginRequest, RefreshRequest, TokenPair
 from app.schemas.common import ApiResponse
+from app.schemas.user import UserCreate
 from app.schemas.user import UserRead
 from app.services.audit import audit
 
@@ -36,6 +37,27 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
     return ApiResponse(data=issue_tokens(user))
 
 
+@router.post("/register", response_model=ApiResponse[UserRead])
+async def register(payload: UserCreate, db: AsyncSession = Depends(get_db)):
+    if await db.scalar(select(User.id).where(User.email == payload.email)):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already exists")
+    user_role = await db.scalar(select(Role).where(Role.name == "User"))
+    if not user_role:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Default user role is not configured")
+    user = User(
+        email=payload.email,
+        full_name=payload.full_name,
+        hashed_password=hash_password(payload.password),
+        roles=[user_role],
+    )
+    db.add(user)
+    await db.flush()
+    await audit(db, user.id, "auth.register", "user", str(user.id))
+    await db.commit()
+    await db.refresh(user)
+    return ApiResponse(data=user)
+
+
 @router.post("/refresh", response_model=ApiResponse[TokenPair])
 async def refresh(payload: RefreshRequest, db: AsyncSession = Depends(get_db)):
     try:
@@ -54,4 +76,3 @@ async def refresh(payload: RefreshRequest, db: AsyncSession = Depends(get_db)):
 @router.get("/me", response_model=ApiResponse[UserRead])
 async def me(user: User = Depends(get_current_user)):
     return ApiResponse(data=user)
-

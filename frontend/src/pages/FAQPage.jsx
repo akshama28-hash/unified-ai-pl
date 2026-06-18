@@ -14,14 +14,14 @@ const questions = [
 
 export function FAQPage() {
   return (
-    <div className="h-screen overflow-y-auto p-6">
+    <div className="h-screen overflow-y-auto bg-slate-50 p-6 dark:bg-slate-950 dark:text-slate-100">
       <div className="mb-5">
         <h1 className="text-lg font-semibold">FAQ Questions</h1>
-        <p className="text-sm text-slate-600">Use common enterprise knowledge prompts as a starting point for source-grounded answers.</p>
+        <p className="text-sm text-slate-600 dark:text-slate-400">Use common enterprise knowledge prompts as a starting point for source-grounded answers.</p>
       </div>
       <div className="grid gap-3 md:grid-cols-2">
         {questions.map((question) => (
-          <Link key={question} to={`/?question=${encodeURIComponent(question)}`} className="rounded-lg border border-line bg-white p-4 shadow-sm hover:border-brand">
+          <Link key={question} to={`/?question=${encodeURIComponent(question)}`} className="rounded-lg border border-line bg-white p-4 shadow-sm hover:border-brand dark:border-slate-800 dark:bg-slate-900">
             <div className="mb-3 text-brand"><MessageSquareText size={20} /></div>
             <div className="font-medium">{question}</div>
           </Link>

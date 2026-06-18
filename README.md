@@ -1,11 +1,11 @@
 # Unified AI Platform
 
-The Unified AI Platform is an internal enterprise knowledge assistant that enables business users and administrators to search and ask natural-language questions across Confluence and Jira. The platform uses Retrieval-Augmented Generation (RAG) to ground generated answers in indexed enterprise content and returns citations to source documents, pages, issues or files. The backend is standardized on Python Fast APIs, while authentication for the current implementation is JWT-based with role-based access control.
+The Unified AI Platform is an internal enterprise knowledge assistant that enables business users and administrators to search and ask natural-language questions across Confluence and Jira. The platform uses Retrieval-Augmented Generation (RAG) to ground generated answers in indexed enterprise content and returns citations to source documents, pages, issues or files. The backend is standardized on Python FastAPI, while authentication for the current implementation is JWT-based with role-based access control.
 
 ## What Is Included
 
-- React + TypeScript + Tailwind web interface for standard users and administrators. 
-- Python Flask backend services with modular blueprints and service-layer separation. 
+- React + JavaScript + Tailwind web interface for standard users and administrators. 
+- Python FastAPI backend services with modular routers and service-layer separation. 
 - JWT authentication, refresh-token handling, session management and RBAC enforcement. 
 - Repository connectors for Confluence and Jira using read-only APIs. 
 - Scheduled and on-demand ingestion, metadata extraction, chunking and vector indexing. 
@@ -14,7 +14,7 @@ The Unified AI Platform is an internal enterprise knowledge assistant that enabl
 - Transcript ingestion and tagging. 
 - AI-generated summaries, FAQs. 
 - Admin capabilities for users, roles, repositories, source sync, access configuration, AI parameters and audit/usage monitoring. 
-- PostgreSQL as primary relational database and pgvector as vector search store. 
+- PostgreSQL as primary relational database with local JSON-stored embeddings for development. 
 
 ## Local Prerequisites
 
@@ -129,7 +129,7 @@ Configure MCP source URLs in the admin UI at http://localhost:5173/admin.
 
 ## Grounding Behavior
 
-The assistant retrieves top-k chunks from pgvector and answers only from those chunks. If no relevant content is available, the answer contract is:
+The assistant retrieves top-k chunks from stored embeddings and answers only from those chunks. If no relevant content is available, the answer contract is:
 
 > I could not find enough information in the connected sources.
 
