@@ -223,11 +223,18 @@ function MCPServers() {
   useEffect(() => { void load(); }, []);
   return (
     <div className="space-y-5">
-      <Panel title="MCP Servers">
-        <Table headers={["Name", "Type", "MCP URL", "Enabled", "Last synced", "Action"]} rows={sources.map((source) => [
+      <Panel title="Connected Sources">
+        <Table headers={["Name", "Type", "Base URL", "Credentials", "Enabled", "Last synced", "Action"]} rows={sources.map((source) => [
           source.name,
           source.type,
-          source.mcp_server_url,
+          source.base_url,
+          source.credentials?.email ? (
+            <span key={source.id} className="inline-flex items-center gap-1 rounded bg-teal-50 px-2 py-0.5 text-xs text-brand dark:bg-teal-950">
+              ✓ {source.credentials.email}
+              {source.credentials.project_key ? ` · ${source.credentials.project_key}` : ""}
+              {source.credentials.space_key ? ` · ${source.credentials.space_key}` : ""}
+            </span>
+          ) : <span className="text-xs text-red-500">Not configured</span>,
           source.is_enabled ? "Yes" : "No",
           source.last_synced_at ? new Date(source.last_synced_at).toLocaleString() : "Never",
           <button key={source.id} onClick={() => api.syncSource(source.id).then(load)} className="rounded border border-line p-2 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" title="Sync"><Play size={15} /></button>
@@ -253,7 +260,10 @@ function SourcesSync() {
   const [type, setType] = useState("confluence");
   const [name, setName] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
-  const [mcpUrl, setMcpUrl] = useState("");
+  const [email, setEmail] = useState("");
+  const [apiToken, setApiToken] = useState("");
+  const [projectKey, setProjectKey] = useState("");
+  const [spaceKey, setSpaceKey] = useState("");
   async function load() {
     const sourceResult = await api.sources();
     setSources(sourceResult.data.items);
@@ -261,13 +271,16 @@ function SourcesSync() {
   useEffect(() => { void load(); }, []);
   async function createSource(event) {
     event.preventDefault();
-    await api.createSource({ type, name, base_url: baseUrl, mcp_server_url: mcpUrl, config: { sync_limit: 50 }, is_enabled: true });
-    setName(""); setBaseUrl(""); setMcpUrl("");
+    const credentials = { email, api_token: apiToken };
+    if (type === "jira" && projectKey) credentials.project_key = projectKey;
+    if (type === "confluence" && spaceKey) credentials.space_key = spaceKey;
+    await api.createSource({ type, name, base_url: baseUrl, credentials, config: { sync_limit: 50 }, is_enabled: true });
+    setName(""); setBaseUrl(""); setEmail(""); setApiToken(""); setProjectKey(""); setSpaceKey("");
     await load();
   }
   return (
-    <div className="grid gap-5 xl:grid-cols-[380px_1fr]">
-      <Panel title="Source configuration">
+    <div className="grid gap-5 xl:grid-cols-[420px_1fr]">
+      <Panel title="Add source">
         <form onSubmit={createSource}>
           <label className="block text-sm font-medium">Type</label>
           <select value={type} onChange={(event) => setType(event.target.value)} className="mt-1 w-full rounded border border-line bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950">
@@ -276,12 +289,25 @@ function SourcesSync() {
           </select>
           <Field label="Name" value={name} onChange={setName} />
           <Field label="Base URL" value={baseUrl} onChange={setBaseUrl} />
-          <Field label="MCP server URL" value={mcpUrl} onChange={setMcpUrl} />
+          <Field label="Email" value={email} onChange={setEmail} />
+          <Field label="API Token" value={apiToken} onChange={setApiToken} type="password" />
+          {type === "jira" && <Field label="Project Key (optional)" value={projectKey} onChange={setProjectKey} />}
+          {type === "confluence" && <Field label="Space Key (optional)" value={spaceKey} onChange={setSpaceKey} />}
           <button className="mt-4 flex items-center gap-2 rounded bg-brand px-3 py-2 text-sm font-medium text-white"><Plus size={16} /> Save source</button>
         </form>
       </Panel>
       <Panel title="Configured sources">
-        <Table headers={["Name", "Type", "Base URL", "Enabled"]} rows={sources.map((source) => [source.name, source.type, source.base_url, source.is_enabled ? "Yes" : "No"])} />
+        <Table
+          headers={["Name", "Type", "Base URL", "Email", "Project/Space", "Enabled"]}
+          rows={sources.map((source) => [
+            source.name,
+            source.type,
+            source.base_url,
+            source.credentials?.email ?? "",
+            source.credentials?.project_key ?? source.credentials?.space_key ?? "—",
+            source.is_enabled ? "Yes" : "No"
+          ])}
+        />
       </Panel>
     </div>
   );

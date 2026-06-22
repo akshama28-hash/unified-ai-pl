@@ -4,11 +4,18 @@ from uuid import UUID
 from pydantic import BaseModel, Field, HttpUrl
 
 
+class SourceCredentials(BaseModel):
+    email: str = Field(min_length=1)
+    api_token: str = Field(min_length=1)
+    project_key: str | None = None   # Jira only
+    space_key: str | None = None     # Confluence only
+
+
 class SourceCreate(BaseModel):
     type: str = Field(pattern="^(confluence|jira)$")
     name: str = Field(min_length=2, max_length=255)
     base_url: HttpUrl
-    mcp_server_url: HttpUrl
+    credentials: SourceCredentials
     config: dict = {}
     is_enabled: bool = True
 
@@ -16,7 +23,7 @@ class SourceCreate(BaseModel):
 class SourceUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=255)
     base_url: HttpUrl | None = None
-    mcp_server_url: HttpUrl | None = None
+    credentials: SourceCredentials | None = None
     config: dict | None = None
     is_enabled: bool | None = None
 
@@ -26,7 +33,7 @@ class SourceRead(BaseModel):
     type: str
     name: str
     base_url: str
-    mcp_server_url: str
+    credentials: dict
     config: dict
     is_enabled: bool
     last_synced_at: datetime | None
@@ -47,4 +54,3 @@ class SyncJobRead(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
-

@@ -1,246 +1,294 @@
-#!/usr/bin/env python3
-
-import logging
 import os
-from typing import Any
-
-import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+from agents import Agent, Runner
+from agents.mcp import MCPServerStdio
 
-load_dotenv()
+load_dotenv(override=True)
 
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
+app = FastAPI()
 
-app = FastAPI(title="Confluence MCP Server")
-
-CONFLUENCE_BASE_URL = os.getenv("CONFLUENCE_BASE_URL", "").rstrip("/")
-CONFLUENCE_EMAIL = os.getenv("CONFLUENCE_EMAIL", "")
-CONFLUENCE_API_TOKEN = os.getenv("CONFLUENCE_API_TOKEN", "")
-CONFLUENCE_SPACE_KEY = os.getenv("CONFLUENCE_SPACE_KEY", "").strip()
+MAIN_BACKEND_URL = os.getenv("MAIN_BACKEND_URL", "http://localhost:8000").rstrip("/")
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 
 
-def build_page_url(webui: str) -> str:
-    if not webui:
-        return ""
-
-    if webui.startswith("http"):
-        return webui
-
-    return f"{CONFLUENCE_BASE_URL}{webui}"
+class AskRequest(BaseModel):
+    question: str
+    local_context: str = ""
 
 
-def build_cql(query: str = "") -> str:
-    parts = ["type=page"]
+def _build_mcp_server(source: dict) -> MCPServerStdio:
+    """Build one MCPServerStdio for a single source row."""
+    creds = source.get("credentials", {})
+    base_url = source["base_url"].rstrip("/")
+    source_type = source["type"]
+    email = creds.get("email", "")
+    api_token = creds.get("api_token", "")
 
-    if CONFLUENCE_SPACE_KEY:
-        parts.append(f'space="{CONFLUENCE_SPACE_KEY}"')
+    # Strip /wiki suffix for Confluence
+    if "/wiki" in base_url:
+        base_url = base_url[: base_url.find("/wiki")]
 
-    if query:
-        safe_query = query.replace('"', '\\"')
-        parts.append(f'text ~ "{safe_query}"')
+    args = ["mcp-atlassian"]
+    if source_type == "confluence":
+        args += [
+            "--confluence-url", base_url,
+            "--confluence-username", email,
+            "--confluence-token", api_token,
+        ]
+    else:  # jira
+        args += [
+            "--jira-url", base_url,
+            "--jira-username", email,
+            "--jira-token", api_token,
+        ]
 
-    return " AND ".join(parts)
-
-
-async def confluence_search(query: str = "", limit: int = 10) -> list[dict[str, Any]]:
-    if not CONFLUENCE_BASE_URL or not CONFLUENCE_EMAIL or not CONFLUENCE_API_TOKEN:
-        raise RuntimeError(
-            "Missing required Confluence environment variables: "
-            "CONFLUENCE_BASE_URL, CONFLUENCE_EMAIL, CONFLUENCE_API_TOKEN"
-        )
-
-    cql = build_cql(query)
-
-    logger.info("Confluence CQL: %s", cql)
-
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        response = await client.get(
-            f"{CONFLUENCE_BASE_URL}/rest/api/content/search",
-            params={
-                "cql": cql,
-                "limit": limit,
-                "expand": "body.storage,space,version",
-            },
-            auth=(CONFLUENCE_EMAIL, CONFLUENCE_API_TOKEN),
-        )
-
-        response.raise_for_status()
-        data = response.json()
-
-    results = []
-
-    for item in data.get("results", []):
-        webui = item.get("_links", {}).get("webui", "")
-
-        results.append(
-            {
-                "id": item.get("id"),
-                "title": item.get("title"),
-                "type": item.get("type"),
-                "status": item.get("status"),
-                "space": item.get("space", {}).get("key"),
-                "url": build_page_url(webui),
-                "content": item.get("body", {}).get("storage", {}).get("value", ""),
-            }
-        )
-
-    return results
+    env = {k: v for k, v in os.environ.items() if v is not None}
+    return MCPServerStdio(
+        params={"command": "uvx", "args": args, "env": env},
+        client_session_timeout_seconds=90,
+        cache_tools_list=True,
+    )
 
 
-async def confluence_read(identifier: str) -> dict[str, Any]:
-    if not identifier:
-        raise ValueError("Confluence page id is required")
-
-    if not CONFLUENCE_BASE_URL or not CONFLUENCE_EMAIL or not CONFLUENCE_API_TOKEN:
-        raise RuntimeError(
-            "Missing required Confluence environment variables: "
-            "CONFLUENCE_BASE_URL, CONFLUENCE_EMAIL, CONFLUENCE_API_TOKEN"
-        )
-
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        response = await client.get(
-            f"{CONFLUENCE_BASE_URL}/rest/api/content/{identifier}",
-            params={
-                "expand": "body.storage,space,version",
-            },
-            auth=(CONFLUENCE_EMAIL, CONFLUENCE_API_TOKEN),
-        )
-
-        response.raise_for_status()
-        data = response.json()
-
-    page_space = data.get("space", {}).get("key")
-
-    if CONFLUENCE_SPACE_KEY and page_space != CONFLUENCE_SPACE_KEY:
-        raise PermissionError(
-            f"Page does not belong to configured space: {CONFLUENCE_SPACE_KEY}"
-        )
-
-    webui = data.get("_links", {}).get("webui", "")
-
-    return {
-        "id": data.get("id"),
-        "title": data.get("title"),
-        "type": data.get("type"),
-        "status": data.get("status"),
-        "space": page_space,
-        "url": build_page_url(webui),
-        "content": data.get("body", {}).get("storage", {}).get("value", ""),
-    }
-
-
-@app.post("/")
-async def handle_mcp_call(request: Request):
-    body = None
-
+async def _load_sources() -> list[dict]:
+    """Fetch all enabled sources from the main backend internal endpoint."""
+    import httpx
     try:
-        body = await request.json()
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(f"{MAIN_BACKEND_URL}/api/v1/sources/internal")
+            resp.raise_for_status()
+            return resp.json().get("data", {}).get("items", [])
+    except Exception as exc:
+        print(f"[WARN] Could not load sources from backend: {exc}")
+        return []
 
-        if body.get("method") != "tools/call":
-            return JSONResponse(
-                status_code=400,
-                content={
-                    "jsonrpc": "2.0",
-                    "id": body.get("id"),
-                    "error": {
-                        "message": f"Unknown method: {body.get('method')}"
-                    },
-                },
+
+def _build_jql_instructions(sources: list[dict]) -> str:
+    jira_sources = [s for s in sources if s["type"] == "jira" and s.get("is_enabled")]
+    if not jira_sources:
+        return "No Jira sources configured."
+    lines = []
+    for s in jira_sources:
+        project_key = s.get("credentials", {}).get("project_key", "")
+        base_url = s["base_url"].rstrip("/")
+        if project_key:
+            lines.append(
+                f"- Source '{s['name']}' ({base_url}): "
+                f"use JQL: project = {project_key} AND status in (\"In Progress\", \"To Do\", \"Open\") ORDER BY priority DESC"
             )
-
-        params = body.get("params", {})
-        tool_name = params.get("name")
-        arguments = params.get("arguments", {})
-
-        logger.info("Calling MCP tool: %s with args: %s", tool_name, arguments)
-
-        if tool_name == "confluence_search":
-            result = await confluence_search(
-                query=arguments.get("query", ""),
-                limit=int(arguments.get("limit", 10)),
-            )
-
-        elif tool_name == "confluence_read":
-            result = await confluence_read(
-                identifier=arguments.get("id", "")
-            )
-
         else:
-            return JSONResponse(
-                status_code=400,
-                content={
-                    "jsonrpc": "2.0",
-                    "id": body.get("id"),
-                    "error": {
-                        "message": f"Unknown tool: {tool_name}"
-                    },
-                },
-            )
+            lines.append(f"- Source '{s['name']}' ({base_url}): use JQL: status in (\"In Progress\", \"To Do\", \"Open\") ORDER BY priority DESC")
+    return "\n".join(lines)
 
+
+def _build_jql_prompt_steps(sources: list[dict]) -> str:
+    jira_sources = [s for s in sources if s["type"] == "jira" and s.get("is_enabled")]
+    steps = []
+    for i, s in enumerate(jira_sources, 1):
+        project_key = s.get("credentials", {}).get("project_key", "")
+        base_url = s["base_url"].rstrip("/")
+        jql = (
+            f'project = {project_key} AND status in ("In Progress", "To Do", "Open") ORDER BY priority DESC'
+            if project_key
+            else 'status in ("In Progress", "To Do", "Open") ORDER BY priority DESC'
+        )
+        steps.append(f"{i}. Call jira_search on '{s['name']}' ({base_url}) with JQL: {jql}")
+    return "\n".join(steps) if steps else "No Jira sources available."
+
+
+async def debug_mcp_tools(sources: list[dict]):
+    print("=== Available MCP tools per source ===")
+    for source in sources:
+        if not source.get("is_enabled"):
+            continue
+        try:
+            async with _build_mcp_server(source) as mcp:
+                tools = await mcp.list_tools()
+                print(f"  [{source['name']}] {len(tools)} tools: {[t.name for t in tools[:5]]}{'...' if len(tools) > 5 else ''}")
+        except Exception as exc:
+            print(f"  [{source['name']}] FAILED: {exc}")
+    print("======================================")
+
+
+async def ask_hybrid_agent(question: str, local_context: str) -> dict:
+    sources = await _load_sources()
+    enabled = [s for s in sources if s.get("is_enabled")]
+
+    if not enabled:
+        return {"answer": "No sources are configured. Please add Jira or Confluence sources in the Admin panel.", "confluence_context": ""}
+
+    mcp_servers = [_build_mcp_server(s) for s in enabled]
+    jql_instructions = _build_jql_instructions(enabled)
+    jql_steps = _build_jql_prompt_steps(enabled)
+
+    confluence_sources = [s for s in enabled if s["type"] == "confluence"]
+    conf_keywords = ", ".join(s["name"] for s in confluence_sources) if confluence_sources else "none configured"
+
+    async with contextlib_asynccontextmanager(mcp_servers) as active_servers:
+        agent = Agent(
+            name="KT Hybrid Agentic RAG Assistant",
+            model="gpt-4o",
+            instructions=f"""
+You are a Knowledge Transfer assistant with access to live Jira and Confluence sources.
+
+=== JIRA SOURCES ===
+{jql_instructions}
+
+For each Jira source, ALWAYS call jira_search. Never skip it.
+If the first JQL returns nothing, retry with: ORDER BY updated DESC (no status filter).
+Always include the full browse URL for each issue: <base_url>/browse/<KEY>
+Never invent issue keys or URLs.
+
+=== CONFLUENCE SOURCES ===
+Configured: {conf_keywords}
+Call confluence_search with keywords from the question for each Confluence source.
+Include page title and full URL from MCP results only.
+
+=== RULES ===
+- Always call both jira_search AND confluence_search before answering.
+- Combine all results into one coherent answer.
+- Label each piece of information with its source name.
+""",
+            mcp_servers=active_servers,
+        )
+
+        prompt = f"""
+Question: {question}
+
+Local context: {local_context if local_context.strip() else "None."}
+
+Mandatory steps — execute all:
+{jql_steps}
+{len([s for s in enabled if s['type'] == 'jira']) + 1}. Call confluence_search with keywords from the question for each Confluence source.
+{len(enabled) + 1}. Combine all findings with local context and return.
+
+Format:
+Answer: <combined answer>
+Jira Issues:
+- <KEY>: <summary> (<status>) — <base_url>/browse/<KEY>
+Confluence URLs:
+- [<page title>](<full page url>)
+"""
+        result = await Runner.run(agent, prompt, max_turns=10)
         return {
-            "jsonrpc": "2.0",
-            "id": body.get("id"),
-            "result": {
-                "results": result if isinstance(result, list) else [result]
-            },
+            "answer": result.final_output,
+            "confluence_context": result.final_output,
         }
 
-    except Exception as exc:
-        logger.exception("MCP call failed")
 
-        return JSONResponse(
-            status_code=500,
-            content={
-                "jsonrpc": "2.0",
-                "id": body.get("id") if body else None,
-                "error": {
-                    "message": str(exc)
-                },
-            },
+# Context manager helper to open multiple MCP servers simultaneously
+from contextlib import asynccontextmanager as contextlib_asynccontextmanager
+from contextlib import AsyncExitStack
+
+
+@contextlib_asynccontextmanager
+async def contextlib_asynccontextmanager(mcp_servers: list[MCPServerStdio]):
+    async with AsyncExitStack() as stack:
+        active = [await stack.enter_async_context(s) for s in mcp_servers]
+        yield active
+
+
+@app.on_event("startup")
+async def on_startup():
+    sources = await _load_sources()
+    if sources:
+        await debug_mcp_tools(sources)
+    else:
+        print("[WARN] No sources loaded at startup — add sources via Admin panel")
+
+
+@app.post("/ask")
+async def ask_endpoint(payload: AskRequest):
+    try:
+        return await ask_hybrid_agent(
+            question=payload.question,
+            local_context=payload.local_context,
         )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/sync")
+async def sync_endpoint(payload: dict):
+    """Called by the main backend indexer to fetch documents for a source."""
+    try:
+        source_type = payload["type"]
+        base_url = payload["base_url"].rstrip("/")
+        if "/wiki" in base_url:
+            base_url = base_url[: base_url.find("/wiki")]
+        creds = payload.get("credentials", {})
+        email = creds.get("email", "")
+        api_token = creds.get("api_token", "")
+        project_key = creds.get("project_key", "")
+        space_key = creds.get("space_key", "")
+        limit = int(payload.get("limit", 50))
+
+        if source_type == "jira":
+            args = ["mcp-atlassian", "--jira-url", base_url, "--jira-username", email, "--jira-token", api_token]
+        else:
+            args = ["mcp-atlassian", "--confluence-url", base_url, "--confluence-username", email, "--confluence-token", api_token]
+
+        env = {k: v for k, v in os.environ.items() if v is not None}
+        mcp = MCPServerStdio(params={"command": "uvx", "args": args, "env": env}, client_session_timeout_seconds=90)
+
+        async with mcp:
+            if source_type == "jira":
+                jql = f'project = {project_key} ORDER BY updated DESC' if project_key else 'issueType in standardIssueTypes() ORDER BY updated DESC'
+                result = await mcp.call_tool("jira_search", {"jql": jql, "limit": limit})
+            else:
+                query = space_key if space_key else ""
+                result = await mcp.call_tool("confluence_search", {"query": query, "limit": limit})
+
+        raw_repr = repr(result)[:3000]
+        print(f"[sync/{source_type}] raw type={type(result).__name__} repr={raw_repr}")
+        items = _extract_result_items(result)
+        print(f"[sync/{source_type}] extracted {len(items)} items")
+        return {"items": items, "debug_raw": raw_repr}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+def _extract_result_items(result) -> list[dict]:
+    import json
+    if result is None:
+        return []
+    # Unwrap CallToolResult — actual data is in .content list of TextContent
+    if hasattr(result, "content"):
+        result = result.content
+    if isinstance(result, list):
+        out = []
+        for item in result:
+            text = getattr(item, "text", None)
+            if text:
+                try:
+                    parsed = json.loads(text)
+                    if isinstance(parsed, list):
+                        out.extend(i for i in parsed if isinstance(i, dict))
+                    elif isinstance(parsed, dict):
+                        for key in ("issues", "results", "pages", "content", "documents", "data"):
+                            val = parsed.get(key)
+                            if isinstance(val, list) and val:
+                                out.extend(i for i in val if isinstance(i, dict))
+                                break
+                        else:
+                            out.append(parsed)
+                except (json.JSONDecodeError, TypeError):
+                    if text.strip():
+                        out.append({"content": text, "title": "Synced content", "id": text[:64]})
+            elif isinstance(item, dict):
+                out.append(item)
+        return out
+    if isinstance(result, dict):
+        for key in ("issues", "results", "pages", "content", "documents", "data"):
+            val = result.get(key)
+            if isinstance(val, list) and val:
+                return [i for i in val if isinstance(i, dict)]
+        return [result]
+    return []
 
 
 @app.get("/health")
 async def health():
-    return {
-        "status": "ok",
-        "service": "confluence-mcp",
-        "space_key": CONFLUENCE_SPACE_KEY or None,
-    }
-
-
-@app.get("/tools")
-async def tools():
-    return {
-        "tools": [
-            {
-                "name": "confluence_search",
-                "description": "Search Confluence pages within configured space",
-                "arguments": {
-                    "query": "string",
-                    "limit": "integer",
-                },
-            },
-            {
-                "name": "confluence_read",
-                "description": "Read a Confluence page by id",
-                "arguments": {
-                    "id": "string",
-                },
-            },
-        ]
-    }
-
-
-if __name__ == "__main__":
-    import uvicorn
-
-    uvicorn.run(
-        app,
-        host="127.0.0.1",
-        port=8001,
-        log_level="info",
-    )
+    return {"status": "ok"}

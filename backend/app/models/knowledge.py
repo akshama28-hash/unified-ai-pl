@@ -13,7 +13,7 @@ class Source(UUIDMixin, TimestampMixin, Base):
     type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     base_url: Mapped[str] = mapped_column(String(500), nullable=False)
-    mcp_server_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    credentials: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     config: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     is_enabled: Mapped[bool] = mapped_column(default=True, nullable=False)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

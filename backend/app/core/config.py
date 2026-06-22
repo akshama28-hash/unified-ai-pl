@@ -29,6 +29,8 @@ class Settings(BaseSettings):
 
     confluence_mcp_url: str = "http://localhost:8101"
     jira_mcp_url: str = "http://localhost:8102"
+    mcp_server_url: str = "http://localhost:8001"
+    jira_base_url: str = ""
     mcp_timeout_seconds: int = 15
     mcp_max_retries: int = 2
 

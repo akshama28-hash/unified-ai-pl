@@ -1,8 +1,12 @@
 from uuid import UUID
+import html
+import re
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.models.chat import Conversation, Message, TokenUsage
 from app.models.knowledge import Document, DocumentChunk
 from app.models.user import User
@@ -25,6 +29,19 @@ class RAGService:
         rows.sort(key=lambda row: _cosine_distance(query_vector, row[0].embedding))
         return rows[:top_k]
 
+    async def _call_mcp_server(self, question: str, local_context: str) -> tuple[str | None, list[Citation]]:
+        try:
+            async with httpx.AsyncClient(timeout=120) as client:
+                resp = await client.post(
+                    f"{settings.mcp_server_url.rstrip('/')}/ask",
+                    json={"question": question, "local_context": local_context},
+                )
+                resp.raise_for_status()
+                answer = resp.json().get("answer", "")
+                return answer, _parse_mcp_citations(answer)
+        except Exception:
+            return None, []
+
     async def ask(self, db: AsyncSession, user: User, question: str, conversation_id: UUID | None = None, source_types: list[str] | None = None) -> tuple[Conversation, Message]:
         if conversation_id:
             conversation = (
@@ -38,16 +55,33 @@ class RAGService:
             await db.flush()
 
         db.add(Message(conversation_id=conversation.id, role="user", content=question, citations=[]))
+
+        # --- local vector store retrieval ---
         retrieved = await self.retrieve(db, question, source_types=source_types)
         context_blocks: list[str] = []
         citations: list[Citation] = []
+        seen_urls: set[str] = set()
         for chunk, doc in retrieved:
-            context_blocks.append(f"[{len(citations) + 1}] {doc.title}\nURL: {doc.url}\n{chunk.content}")
-            citations.append(Citation(source_type=doc.source_type, title=doc.title, url=doc.url, snippet=chunk.content[:320]))
-        context = "\n\n".join(context_blocks)
-        answer, usage = await self.llm.answer(question, context)
+            context_blocks.append(f"[{len(context_blocks) + 1}] {doc.title}\nURL: {doc.url}\n{chunk.content}")
+            if doc.url not in seen_urls:
+                seen_urls.add(doc.url)
+                clean_snippet = _strip_html(chunk.content[:320])
+                citations.append(Citation(source_type=doc.source_type, title=doc.title, url=doc.url, snippet=clean_snippet))
+        local_context = "\n\n".join(context_blocks)
+
+        answer, usage = await self.llm.answer(question, local_context)
+
+        # --- fallback: live Jira/Confluence via MCP agent ---
+        if answer.strip() == NOT_ENOUGH:
+            mcp_answer, mcp_citations = await self._call_mcp_server(question, local_context)
+            if mcp_answer and mcp_answer.strip() and mcp_answer.strip() != NOT_ENOUGH:
+                answer = mcp_answer
+                citations = mcp_citations
+                usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+
         if answer.strip() == NOT_ENOUGH:
             citations = []
+
         assistant = Message(conversation_id=conversation.id, role="assistant", content=answer, citations=[c.model_dump() for c in citations])
         db.add(assistant)
         db.add(TokenUsage(user_id=user.id, conversation_id=conversation.id, model="configured-llm", **usage))
@@ -64,3 +98,61 @@ def _cosine_distance(left: list[float], right: list[float]) -> float:
     if not left_norm or not right_norm:
         return 1.0
     return 1.0 - (dot / (left_norm * right_norm))
+
+
+def _strip_html(text: str) -> str:
+    text = html.unescape(text)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"\s+", " ", text)
+    return text.strip()
+
+
+def _parse_mcp_citations(text: str) -> list[Citation]:
+    from app.core.config import settings
+    citations: list[Citation] = []
+    seen: set[str] = set()
+
+    url_re = re.compile(r"https?://[^\s)>\]\|]+")
+
+    # Prefer any atlassian domain found in text, fall back to settings
+    domain_match = re.search(r"https?://[a-zA-Z0-9.-]+\.atlassian\.net", text)
+    jira_domain = domain_match.group(0) if domain_match else settings.jira_base_url.rstrip("/")
+
+    # Build issue key -> explicit URL map from any URLs in the text
+    key_to_url: dict[str, str] = {}
+    for url in url_re.findall(text):
+        m = re.search(r"/browse/([A-Z][A-Z0-9_]+-\d+)", url)
+        if m:
+            key_to_url[m.group(1)] = url
+
+    # Match Jira issue lines: "- KEY-123: summary (Status) — url" or without url
+    jira_re = re.compile(
+        r"[-*]?\s*([A-Z][A-Z0-9_]+-\d+)[:\s\-–—]+([^\n(\[]+?)(?:\s*\(([^)]+)\))?(?:\s*[—\-]+\s*(https?://[^\s]+))?",
+        re.MULTILINE,
+    )
+    for m in jira_re.finditer(text):
+        key = m.group(1).strip()
+        summary = m.group(2).strip().rstrip(" -–—")
+        status = (m.group(3) or "").strip()
+        url = m.group(4) or key_to_url.get(key) or f"{jira_domain}/browse/{key}"
+        snippet = f"{key}: {summary}" + (f" ({status})" if status else "")
+        if key not in seen:
+            seen.add(key)
+            citations.append(Citation(source_type="jira", title=f"{key}: {summary}", url=url.strip(), snippet=snippet))
+
+    # Confluence markdown links: [title](https://.../wiki/...)
+    conf_md_re = re.compile(r"\[([^\]]+)\]\((https?://[^)]+)\)")
+    for m in conf_md_re.finditer(text):
+        title = m.group(1).strip()
+        url = m.group(2).strip()
+        if url not in seen:
+            seen.add(url)
+            citations.append(Citation(source_type="confluence", title=title, url=url, snippet=title))
+
+    # Confluence bare URLs containing /wiki/
+    for url in url_re.findall(text):
+        if "/wiki/" in url and url not in seen:
+            seen.add(url)
+            citations.append(Citation(source_type="confluence", title=url, url=url, snippet=url))
+
+    return citations
