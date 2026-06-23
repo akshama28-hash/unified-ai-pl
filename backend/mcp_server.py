@@ -1,3 +1,4 @@
+import logging
 import os
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
@@ -6,6 +7,9 @@ from agents import Agent, Runner
 from agents.mcp import MCPServerStdio
 
 load_dotenv(override=True)
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+logger = logging.getLogger(__name__)
 
 app = FastAPI()
 
@@ -18,36 +22,26 @@ class AskRequest(BaseModel):
     local_context: str = ""
 
 
-def _build_mcp_server(source: dict) -> MCPServerStdio:
-    """Build one MCPServerStdio for a single source row."""
-    creds = source.get("credentials", {})
-    base_url = source["base_url"].rstrip("/")
-    source_type = source["type"]
-    email = creds.get("email", "")
-    api_token = creds.get("api_token", "")
-
-    # Strip /wiki suffix for Confluence
-    if "/wiki" in base_url:
-        base_url = base_url[: base_url.find("/wiki")]
-
+def _build_combined_mcp_server(jira_source: dict | None, confluence_source: dict | None) -> MCPServerStdio:
+    """One mcp-atlassian process handling both Jira and Confluence."""
     args = ["mcp-atlassian"]
-    if source_type == "confluence":
-        args += [
-            "--confluence-url", base_url,
-            "--confluence-username", email,
-            "--confluence-token", api_token,
-        ]
-    else:  # jira
-        args += [
-            "--jira-url", base_url,
-            "--jira-username", email,
-            "--jira-token", api_token,
-        ]
+
+    if jira_source:
+        creds = jira_source.get("credentials", {})
+        base_url = jira_source["base_url"].rstrip("/")
+        args += ["--jira-url", base_url, "--jira-username", creds["email"], "--jira-token", creds["api_token"]]
+
+    if confluence_source:
+        creds = confluence_source.get("credentials", {})
+        base_url = confluence_source["base_url"].rstrip("/")
+        if "/wiki" in base_url:
+            base_url = base_url[: base_url.find("/wiki")]
+        args += ["--confluence-url", base_url, "--confluence-username", creds["email"], "--confluence-token", creds["api_token"]]
 
     env = {k: v for k, v in os.environ.items() if v is not None}
     return MCPServerStdio(
         params={"command": "uvx", "args": args, "env": env},
-        client_session_timeout_seconds=90,
+        client_session_timeout_seconds=120,
         cache_tools_list=True,
     )
 
@@ -65,148 +59,114 @@ async def _load_sources() -> list[dict]:
         return []
 
 
-def _build_jql_instructions(sources: list[dict]) -> str:
-    jira_sources = [s for s in sources if s["type"] == "jira" and s.get("is_enabled")]
-    if not jira_sources:
-        return "No Jira sources configured."
-    lines = []
-    for s in jira_sources:
-        project_key = s.get("credentials", {}).get("project_key", "")
-        base_url = s["base_url"].rstrip("/")
-        if project_key:
-            lines.append(
-                f"- Source '{s['name']}' ({base_url}): "
-                f"use JQL: project = {project_key} AND status in (\"In Progress\", \"To Do\", \"Open\") ORDER BY priority DESC"
-            )
-        else:
-            lines.append(f"- Source '{s['name']}' ({base_url}): use JQL: status in (\"In Progress\", \"To Do\", \"Open\") ORDER BY priority DESC")
-    return "\n".join(lines)
-
-
-def _build_jql_prompt_steps(sources: list[dict]) -> str:
-    jira_sources = [s for s in sources if s["type"] == "jira" and s.get("is_enabled")]
-    steps = []
-    for i, s in enumerate(jira_sources, 1):
-        project_key = s.get("credentials", {}).get("project_key", "")
-        base_url = s["base_url"].rstrip("/")
-        jql = (
-            f'project = {project_key} AND status in ("In Progress", "To Do", "Open") ORDER BY priority DESC'
-            if project_key
-            else 'status in ("In Progress", "To Do", "Open") ORDER BY priority DESC'
-        )
-        steps.append(f"{i}. Call jira_search on '{s['name']}' ({base_url}) with JQL: {jql}")
-    return "\n".join(steps) if steps else "No Jira sources available."
-
-
-async def debug_mcp_tools(sources: list[dict]):
-    print("=== Available MCP tools per source ===")
-    for source in sources:
-        if not source.get("is_enabled"):
-            continue
-        try:
-            async with _build_mcp_server(source) as mcp:
-                tools = await mcp.list_tools()
-                print(f"  [{source['name']}] {len(tools)} tools: {[t.name for t in tools[:5]]}{'...' if len(tools) > 5 else ''}")
-        except Exception as exc:
-            print(f"  [{source['name']}] FAILED: {exc}")
-    print("======================================")
-
 
 async def ask_hybrid_agent(question: str, local_context: str) -> dict:
     sources = await _load_sources()
-    enabled = [s for s in sources if s.get("is_enabled")]
+    valid = [
+        s for s in sources
+        if s.get("is_enabled")
+        and s.get("credentials", {}).get("email", "")
+        and s.get("credentials", {}).get("api_token", "")
+    ]
 
-    if not enabled:
+    # Pick the first valid source of each type
+    jira_source = next((s for s in valid if s["type"] == "jira"), None)
+    confluence_source = next((s for s in valid if s["type"] == "confluence"), None)
+
+    logger.info("[ask] jira=%s confluence=%s",
+        jira_source["name"] if jira_source else None,
+        confluence_source["name"] if confluence_source else None)
+
+    if not jira_source and not confluence_source:
         return {"answer": "No sources are configured. Please add Jira or Confluence sources in the Admin panel.", "confluence_context": ""}
 
-    mcp_servers = [_build_mcp_server(s) for s in enabled]
-    jql_instructions = _build_jql_instructions(enabled)
-    jql_steps = _build_jql_prompt_steps(enabled)
+    jira_base = jira_source["base_url"].rstrip("/") if jira_source else ""
+    project_key = jira_source.get("credentials", {}).get("project_key", "") if jira_source else ""
+    jql = f'project = {project_key} ORDER BY updated DESC' if project_key else 'ORDER BY updated DESC'
 
-    confluence_sources = [s for s in enabled if s["type"] == "confluence"]
-    conf_keywords = ", ".join(s["name"] for s in confluence_sources) if confluence_sources else "none configured"
+    space_key = confluence_source.get("credentials", {}).get("space_key", "") if confluence_source else ""
+    conf_name = confluence_source["name"] if confluence_source else "none configured"
+    # Build CQL so the agent always searches the right space
+    def _conf_cql(keywords: str) -> str:
+        if space_key:
+            return f'space = "{space_key}" AND text ~ "{keywords}" ORDER BY lastmodified DESC'
+        return f'text ~ "{keywords}" ORDER BY lastmodified DESC'
 
-    async with contextlib_asynccontextmanager(mcp_servers) as active_servers:
+    combined_server = _build_combined_mcp_server(jira_source, confluence_source)
+
+    async with combined_server:
         agent = Agent(
             name="KT Hybrid Agentic RAG Assistant",
             model="gpt-4o",
             instructions=f"""
-You are a Knowledge Transfer assistant with access to live Jira and Confluence sources.
+You are a Knowledge Transfer assistant with live access to Jira and Confluence.
 
-=== JIRA SOURCES ===
-{jql_instructions}
+Jira base URL: {jira_base}
+Confluence space key: {space_key or 'all spaces'}
 
-For each Jira source, ALWAYS call jira_search. Never skip it.
-If the first JQL returns nothing, retry with: ORDER BY updated DESC (no status filter).
-Always include the full browse URL for each issue: <base_url>/browse/<KEY>
-Never invent issue keys or URLs.
-
-=== CONFLUENCE SOURCES ===
-Configured: {conf_keywords}
-Call confluence_search with keywords from the question for each Confluence source.
-Include page title and full URL from MCP results only.
-
-=== RULES ===
-- Always call both jira_search AND confluence_search before answering.
-- Combine all results into one coherent answer.
-- Label each piece of information with its source name.
+RULES:
+- Always call jira_search AND confluence_search before answering.
+- For jira_search use JQL: {jql}
+- For confluence_search always use CQL query format: {_conf_cql('<keywords from question>')}
+  Replace <keywords from question> with actual keywords extracted from the user question.
+  Example: if question is about "account deletion", use CQL: {_conf_cql('account deletion')}
+- If confluence_search returns no results, retry with a single broader keyword.
+- Always include the full page URL from the search results — never construct URLs yourself.
+- Never invent issue keys, summaries, or page titles.
+- If tools return results, summarise them — never say you could not find information.
 """,
-            mcp_servers=active_servers,
+            mcp_servers=[combined_server],
         )
 
-        prompt = f"""
-Question: {question}
+        # Extract keywords for the initial confluence search hint
+        import re
+        stop_words = {"is", "it", "to", "the", "a", "an", "and", "or", "in", "on", "at", "for", "of", "my", "can", "i", "according"}
+        keywords = " ".join(w for w in re.sub(r"[^\w\s]", "", question.lower()).split() if w not in stop_words)[:60]
 
-Local context: {local_context if local_context.strip() else "None."}
+        prompt = f"""Question: {question}
 
-Mandatory steps — execute all:
-{jql_steps}
-{len([s for s in enabled if s['type'] == 'jira']) + 1}. Call confluence_search with keywords from the question for each Confluence source.
-{len(enabled) + 1}. Combine all findings with local context and return.
+Local context: {local_context if local_context.strip() else 'None.'}
 
-Format:
-Answer: <combined answer>
+Mandatory steps — do all before answering:
+1. Call jira_search with JQL: {jql}
+2. Call confluence_get_space_page_tree with space_key="{space_key}" to get ALL pages in the space.
+3. From the page tree, identify pages whose title or content is relevant to the question.
+4. For relevant pages, call confluence_get_page to read the full content.
+5. Also call confluence_search with CQL: {_conf_cql(keywords)} to catch any pages outside the main space.
+6. Synthesise all results into a direct answer.
+
+Format your response as:
+Answer: <direct answer to the question based on what the sources say>
 Jira Issues:
-- <KEY>: <summary> (<status>) — <base_url>/browse/<KEY>
-Confluence URLs:
-- [<page title>](<full page url>)
+- <KEY>: <summary> (<status>) — {jira_base}/browse/<KEY>
+Confluence Pages:
+- [<exact page title from results>](<exact url from results>)
 """
-        result = await Runner.run(agent, prompt, max_turns=10)
-        return {
-            "answer": result.final_output,
-            "confluence_context": result.final_output,
-        }
-
-
-# Context manager helper to open multiple MCP servers simultaneously
-from contextlib import asynccontextmanager as contextlib_asynccontextmanager
-from contextlib import AsyncExitStack
-
-
-@contextlib_asynccontextmanager
-async def contextlib_asynccontextmanager(mcp_servers: list[MCPServerStdio]):
-    async with AsyncExitStack() as stack:
-        active = [await stack.enter_async_context(s) for s in mcp_servers]
-        yield active
+        result = await Runner.run(agent, prompt, max_turns=25)
+        logger.info("[ask] final answer length=%d", len(result.final_output))
+        return {"answer": result.final_output, "confluence_context": result.final_output}
 
 
 @app.on_event("startup")
 async def on_startup():
     sources = await _load_sources()
-    if sources:
-        await debug_mcp_tools(sources)
-    else:
-        print("[WARN] No sources loaded at startup — add sources via Admin panel")
+    valid = [s for s in sources if s.get("is_enabled") and s.get("credentials", {}).get("email")]
+    logger.info("[startup] %d total sources, %d with credentials", len(sources), len(valid))
+    for s in valid:
+        logger.info("  [%s] type=%s", s["name"], s["type"])
 
 
 @app.post("/ask")
 async def ask_endpoint(payload: AskRequest):
     try:
-        return await ask_hybrid_agent(
+        result = await ask_hybrid_agent(
             question=payload.question,
             local_context=payload.local_context,
         )
+        logger.info("[ask] final answer length=%d", len(result.get("answer", "")))
+        return result
     except Exception as exc:
+        logger.error("[ask] ask_hybrid_agent raised: %s", exc, exc_info=True)
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -287,6 +247,28 @@ def _extract_result_items(result) -> list[dict]:
                 return [i for i in val if isinstance(i, dict)]
         return [result]
     return []
+
+
+@app.get("/debug")
+async def debug_endpoint():
+    """Shows exactly what sources are loaded and whether credentials are present."""
+    sources = await _load_sources()
+    enabled = [s for s in sources if s.get("is_enabled")]
+    return {
+        "total_sources": len(sources),
+        "enabled_sources": len(enabled),
+        "sources": [
+            {
+                "name": s["name"],
+                "type": s["type"],
+                "base_url": s["base_url"],
+                "email": s.get("credentials", {}).get("email", ""),
+                "token_set": bool(s.get("credentials", {}).get("api_token", "")),
+                "is_enabled": s.get("is_enabled"),
+            }
+            for s in sources
+        ],
+    }
 
 
 @app.get("/health")

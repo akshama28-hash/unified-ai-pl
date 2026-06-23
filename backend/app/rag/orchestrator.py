@@ -30,16 +30,21 @@ class RAGService:
         return rows[:top_k]
 
     async def _call_mcp_server(self, question: str, local_context: str) -> tuple[str | None, list[Citation]]:
+        import logging
+        logger = logging.getLogger(__name__)
         try:
-            async with httpx.AsyncClient(timeout=120) as client:
+            async with httpx.AsyncClient(timeout=180) as client:
                 resp = await client.post(
                     f"{settings.mcp_server_url.rstrip('/')}/ask",
                     json={"question": question, "local_context": local_context},
                 )
                 resp.raise_for_status()
-                answer = resp.json().get("answer", "")
+                data = resp.json()
+                answer = data.get("answer", "")
+                logger.info("[MCP] answer length=%d", len(answer))
                 return answer, _parse_mcp_citations(answer)
-        except Exception:
+        except Exception as exc:
+            logger.error("[MCP] _call_mcp_server failed: %s", exc, exc_info=True)
             return None, []
 
     async def ask(self, db: AsyncSession, user: User, question: str, conversation_id: UUID | None = None, source_types: list[str] | None = None) -> tuple[Conversation, Message]:
@@ -69,11 +74,22 @@ class RAGService:
                 citations.append(Citation(source_type=doc.source_type, title=doc.title, url=doc.url, snippet=clean_snippet))
         local_context = "\n\n".join(context_blocks)
 
-        answer, usage = await self.llm.answer(question, local_context)
+        print(f"[RAG] retrieved={len(retrieved)} local_context_len={len(local_context)}", flush=True)
+
+        # --- skip LLM and go straight to MCP if no local context ---
+        if not local_context.strip():
+            answer = NOT_ENOUGH
+            usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        else:
+            answer, usage = await self.llm.answer(question, local_context)
+
+        print(f"[RAG] after_llm answer={answer[:80]!r}", flush=True)
 
         # --- fallback: live Jira/Confluence via MCP agent ---
         if answer.strip() == NOT_ENOUGH:
+            print(f"[RAG] calling MCP server at {settings.mcp_server_url}", flush=True)
             mcp_answer, mcp_citations = await self._call_mcp_server(question, local_context)
+            print(f"[RAG] mcp_answer={repr(mcp_answer[:80] if mcp_answer else None)} citations={len(mcp_citations)}", flush=True)
             if mcp_answer and mcp_answer.strip() and mcp_answer.strip() != NOT_ENOUGH:
                 answer = mcp_answer
                 citations = mcp_citations
