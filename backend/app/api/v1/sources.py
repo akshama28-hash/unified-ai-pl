@@ -65,6 +65,17 @@ async def update_source(source_id: UUID, payload: SourceUpdate, user: User = Dep
     return ApiResponse(data=source)
 
 
+@router.delete("/{source_id}", response_model=ApiResponse[dict])
+async def delete_source(source_id: UUID, user: User = Depends(require_roles("Admin")), db: AsyncSession = Depends(get_db)):
+    source = (await db.execute(select(Source).where(Source.id == source_id))).scalar_one_or_none()
+    if not source:
+        raise HTTPException(status_code=404, detail="Source not found")
+    await audit(db, user.id, "source.delete", "source", str(source.id), {"type": source.type, "name": source.name})
+    await db.delete(source)
+    await db.commit()
+    return ApiResponse(data={"status": "deleted"})
+
+
 @router.post("/{source_id}/sync", response_model=ApiResponse[dict])
 async def trigger_sync(source_id: UUID, background_tasks: BackgroundTasks, user: User = Depends(require_roles("Admin")), db: AsyncSession = Depends(get_db)):
     source = (await db.execute(select(Source).where(Source.id == source_id))).scalar_one_or_none()

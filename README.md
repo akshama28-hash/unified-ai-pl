@@ -18,7 +18,7 @@ The Unified AI Platform is an internal enterprise knowledge assistant that enabl
 
 ## Local Prerequisites
 
-- Python 3.12+
+- Python 3.13
 - Node.js 22+
 - PostgreSQL 16+
 - Redis 7+
@@ -54,8 +54,8 @@ Edit `.env` and set:
 ```env
 JWT_SECRET_KEY=
 OPENAI_API_KEY=
-CONFLUENCE_MCP_URL=http://localhost:8001
-JIRA_MCP_URL=http://localhost:8002
+MCP_SERVER_URL=http://localhost:8001
+MAIN_BACKEND_URL=http://localhost:8000
 ```
 
 The app can run without `OPENAI_API_KEY`; it uses deterministic local embeddings and a simple grounded fallback response for local testing.
@@ -65,19 +65,31 @@ The app can run without `OPENAI_API_KEY`; it uses deterministic local embeddings
 Open one PowerShell terminal for the backend:
 
 ```powershell
-.\scripts\start-backend.ps1
+cd backend
+.venv313\Scripts\python.exe -m alembic upgrade head
+.venv313\Scripts\python.exe -m app.db.seed
+.venv313\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Open a second PowerShell terminal for the frontend:
+Open a second PowerShell terminal for the MCP bridge:
 
 ```powershell
-.\scripts\start-frontend.ps1
+cd backend
+.venv313\Scripts\python.exe -m uvicorn mcp_server:app --host 127.0.0.1 --port 8001
+```
+
+Open a third PowerShell terminal for the frontend:
+
+```powershell
+cd frontend
+npm run dev
 ```
 
 Open:
 
 - Frontend: http://localhost:5173
 - Backend Swagger: http://localhost:8000/docs
+- MCP bridge health: http://localhost:8001/health
 - Health check: http://localhost:8000/health
 
 Seed admin credentials come from `.env`:
@@ -91,11 +103,17 @@ Backend:
 
 ```powershell
 cd backend
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -r requirements.txt
-.\.venv\Scripts\python -m alembic upgrade head
-.\.venv\Scripts\python -m app.db.seed
-.\.venv\Scripts\python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+.venv313\Scripts\python.exe -m pip install -r requirements.txt
+.venv313\Scripts\python.exe -m alembic upgrade head
+.venv313\Scripts\python.exe -m app.db.seed
+.venv313\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+MCP bridge:
+
+```powershell
+cd backend
+.venv313\Scripts\python.exe -m uvicorn mcp_server:app --host 127.0.0.1 --port 8001
 ```
 
 Frontend:
@@ -110,7 +128,7 @@ Tests:
 
 ```powershell
 cd backend
-.\.venv\Scripts\python -m pytest
+.venv313\Scripts\python.exe -m pytest
 
 cd ..\frontend
 npm run build

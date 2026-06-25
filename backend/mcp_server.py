@@ -1,12 +1,16 @@
 import logging
 import os
+from pathlib import Path
+import sys
+
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from agents import Agent, Runner
 from agents.mcp import MCPServerStdio
 
-load_dotenv(override=True)
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+load_dotenv(ENV_FILE, override=True)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
@@ -17,9 +21,16 @@ MAIN_BACKEND_URL = os.getenv("MAIN_BACKEND_URL", "http://localhost:8000").rstrip
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 
 
+def _uvx_command() -> str:
+    uvx_name = "uvx.exe" if os.name == "nt" else "uvx"
+    uvx_path = Path(sys.executable).with_name(uvx_name)
+    return str(uvx_path) if uvx_path.exists() else "uvx"
+
+
 class AskRequest(BaseModel):
     question: str
     local_context: str = ""
+    source_types: list[str] = []
 
 
 def _build_combined_mcp_server(jira_source: dict | None, confluence_source: dict | None) -> MCPServerStdio:
@@ -40,7 +51,7 @@ def _build_combined_mcp_server(jira_source: dict | None, confluence_source: dict
 
     env = {k: v for k, v in os.environ.items() if v is not None}
     return MCPServerStdio(
-        params={"command": "uvx", "args": args, "env": env},
+        params={"command": _uvx_command(), "args": args, "env": env},
         client_session_timeout_seconds=120,
         cache_tools_list=True,
     )
@@ -60,13 +71,15 @@ async def _load_sources() -> list[dict]:
 
 
 
-async def ask_hybrid_agent(question: str, local_context: str) -> dict:
+async def ask_hybrid_agent(question: str, local_context: str, source_types: list[str] | None = None) -> dict:
     sources = await _load_sources()
+    allowed_source_types = set(source_types or [])
     valid = [
         s for s in sources
         if s.get("is_enabled")
         and s.get("credentials", {}).get("email", "")
         and s.get("credentials", {}).get("api_token", "")
+        and (not allowed_source_types or s.get("type") in allowed_source_types)
     ]
 
     # Pick the first valid source of each type
@@ -105,7 +118,7 @@ Jira base URL: {jira_base}
 Confluence space key: {space_key or 'all spaces'}
 
 RULES:
-- Always call jira_search AND confluence_search before answering.
+- Only call tools for configured sources.
 - For jira_search use JQL: {jql}
 - For confluence_search always use CQL query format: {_conf_cql('<keywords from question>')}
   Replace <keywords from question> with actual keywords extracted from the user question.
@@ -142,7 +155,24 @@ Jira Issues:
 Confluence Pages:
 - [<exact page title from results>](<exact url from results>)
 """
-        result = await Runner.run(agent, prompt, max_turns=25)
+        prompt = f"""Question: {question}
+
+Local context: {local_context if local_context.strip() else 'None.'}
+
+Fast lookup steps:
+1. If Jira is configured, call jira_search with JQL: {jql}
+2. If Confluence is configured, call confluence_search with CQL: {_conf_cql(keywords)}
+3. Read at most the top 3 relevant returned pages or issues when a read tool is available.
+4. Synthesize the results into a direct answer.
+
+Format your response as:
+Answer: <direct answer to the question based on what the sources say>
+Jira Issues:
+- <KEY>: <summary> (<status>) - {jira_base}/browse/<KEY>
+Confluence Pages:
+- [<exact page title from results>](<exact url from results>)
+"""
+        result = await Runner.run(agent, prompt, max_turns=10)
         logger.info("[ask] final answer length=%d", len(result.final_output))
         return {"answer": result.final_output, "confluence_context": result.final_output}
 
@@ -162,6 +192,7 @@ async def ask_endpoint(payload: AskRequest):
         result = await ask_hybrid_agent(
             question=payload.question,
             local_context=payload.local_context,
+            source_types=payload.source_types,
         )
         logger.info("[ask] final answer length=%d", len(result.get("answer", "")))
         return result
@@ -191,7 +222,7 @@ async def sync_endpoint(payload: dict):
             args = ["mcp-atlassian", "--confluence-url", base_url, "--confluence-username", email, "--confluence-token", api_token]
 
         env = {k: v for k, v in os.environ.items() if v is not None}
-        mcp = MCPServerStdio(params={"command": "uvx", "args": args, "env": env}, client_session_timeout_seconds=90)
+        mcp = MCPServerStdio(params={"command": _uvx_command(), "args": args, "env": env}, client_session_timeout_seconds=90)
 
         async with mcp:
             if source_type == "jira":

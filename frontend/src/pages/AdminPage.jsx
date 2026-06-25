@@ -76,7 +76,7 @@ function AdminFeedback() {
       <Panel title="All user feedback">
         <Table headers={["User", "Rating", "Comment", "Answer excerpt", "Created"]} rows={items.map((item) => [
           item.user_email,
-          <span key={item.id} className={`rounded px-2 py-1 text-xs font-medium ${item.rating > 0 ? "bg-teal-50 text-brand dark:bg-teal-950" : "bg-amber-50 text-accent dark:bg-amber-950"}`}>{item.rating > 0 ? "Helpful" : "Needs improvement"}</span>,
+          <span key={item.id} className={`rounded px-2 py-1 text-xs font-medium ${item.rating > 0 ? "bg-teal-50 text-brand dark:bg-teal-950 dark:text-teal-200" : "bg-amber-50 text-accent dark:bg-amber-950 dark:text-amber-200"}`}>{item.rating > 0 ? "Helpful" : "Needs improvement"}</span>,
           item.comment ?? "",
           item.message_excerpt,
           new Date(item.created_at).toLocaleString()
@@ -229,7 +229,7 @@ function MCPServers() {
           source.type,
           source.base_url,
           source.credentials?.email ? (
-            <span key={source.id} className="inline-flex items-center gap-1 rounded bg-teal-50 px-2 py-0.5 text-xs text-brand dark:bg-teal-950">
+            <span key={source.id} className="inline-flex items-center gap-1 rounded bg-teal-50 px-2 py-0.5 text-xs text-brand dark:bg-teal-950 dark:text-teal-200">
               ✓ {source.credentials.email}
               {source.credentials.project_key ? ` · ${source.credentials.project_key}` : ""}
               {source.credentials.space_key ? ` · ${source.credentials.space_key}` : ""}
@@ -264,6 +264,17 @@ function SourcesSync() {
   const [apiToken, setApiToken] = useState("");
   const [projectKey, setProjectKey] = useState("");
   const [spaceKey, setSpaceKey] = useState("");
+  const [editingSourceId, setEditingSourceId] = useState(null);
+  const [editSource, setEditSource] = useState({
+    name: "",
+    base_url: "",
+    email: "",
+    api_token: "",
+    project_key: "",
+    space_key: "",
+    is_enabled: true
+  });
+  const sourceInputClass = "w-full min-w-32 rounded border border-line bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-950";
   async function load() {
     const sourceResult = await api.sources();
     setSources(sourceResult.data.items);
@@ -276,6 +287,37 @@ function SourcesSync() {
     if (type === "confluence" && spaceKey) credentials.space_key = spaceKey;
     await api.createSource({ type, name, base_url: baseUrl, credentials, config: { sync_limit: 50 }, is_enabled: true });
     setName(""); setBaseUrl(""); setEmail(""); setApiToken(""); setProjectKey(""); setSpaceKey("");
+    await load();
+  }
+  function startEditSource(source) {
+    setEditingSourceId(source.id);
+    setEditSource({
+      name: source.name,
+      base_url: source.base_url,
+      email: source.credentials?.email ?? "",
+      api_token: source.credentials?.api_token ?? "",
+      project_key: source.credentials?.project_key ?? "",
+      space_key: source.credentials?.space_key ?? "",
+      is_enabled: source.is_enabled
+    });
+  }
+  async function saveSource(source) {
+    const credentials = { email: editSource.email, api_token: editSource.api_token };
+    if (source.type === "jira" && editSource.project_key) credentials.project_key = editSource.project_key;
+    if (source.type === "confluence" && editSource.space_key) credentials.space_key = editSource.space_key;
+    await api.updateSource(source.id, {
+      name: editSource.name,
+      base_url: editSource.base_url,
+      credentials,
+      config: source.config ?? { sync_limit: 50 },
+      is_enabled: editSource.is_enabled
+    });
+    setEditingSourceId(null);
+    await load();
+  }
+  async function deleteSource(source) {
+    if (!window.confirm(`Delete source "${source.name}"? Indexed documents for this source will also be removed.`)) return;
+    await api.deleteSource(source.id);
     await load();
   }
   return (
@@ -298,15 +340,36 @@ function SourcesSync() {
       </Panel>
       <Panel title="Configured sources">
         <Table
-          headers={["Name", "Type", "Base URL", "Email", "Project/Space", "Enabled"]}
-          rows={sources.map((source) => [
-            source.name,
-            source.type,
-            source.base_url,
-            source.credentials?.email ?? "",
-            source.credentials?.project_key ?? source.credentials?.space_key ?? "—",
-            source.is_enabled ? "Yes" : "No"
-          ])}
+          headers={["Name", "Type", "Base URL", "Email / Token", "Project / Space", "Enabled", "Actions"]}
+          rows={sources.map((source) => {
+            const isEditing = editingSourceId === source.id;
+            return [
+              isEditing ? <input value={editSource.name} onChange={(event) => setEditSource({ ...editSource, name: event.target.value })} className={sourceInputClass} /> : source.name,
+              source.type,
+              isEditing ? <input value={editSource.base_url} onChange={(event) => setEditSource({ ...editSource, base_url: event.target.value })} className="w-full min-w-56 rounded border border-line bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-950" /> : source.base_url,
+              isEditing ? (
+                <div className="space-y-2">
+                  <input value={editSource.email} onChange={(event) => setEditSource({ ...editSource, email: event.target.value })} className={sourceInputClass} placeholder="Email" />
+                  <input value={editSource.api_token} onChange={(event) => setEditSource({ ...editSource, api_token: event.target.value })} className={sourceInputClass} placeholder="API token" type="password" />
+                </div>
+              ) : source.credentials?.email ?? "",
+              isEditing ? (
+                source.type === "jira"
+                  ? <input value={editSource.project_key} onChange={(event) => setEditSource({ ...editSource, project_key: event.target.value })} className={sourceInputClass} placeholder="Project key" />
+                  : <input value={editSource.space_key} onChange={(event) => setEditSource({ ...editSource, space_key: event.target.value })} className={sourceInputClass} placeholder="Space key" />
+              ) : source.credentials?.project_key ?? source.credentials?.space_key ?? "-",
+              isEditing ? <label className="inline-flex items-center gap-2"><input type="checkbox" checked={editSource.is_enabled} onChange={(event) => setEditSource({ ...editSource, is_enabled: event.target.checked })} /> Enabled</label> : source.is_enabled ? "Yes" : "No",
+              isEditing ? (
+                <Actions key={source.id} editing onSave={() => saveSource(source)} onCancel={() => setEditingSourceId(null)} />
+              ) : (
+                <div key={source.id} className="flex gap-2">
+                  <button onClick={() => api.syncSource(source.id).then(load)} className="rounded border border-line p-2 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" title="Sync"><Play size={15} /></button>
+                  <button title="Edit" onClick={() => startEditSource(source)} className="rounded border border-line p-2 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"><Edit2 size={15} /></button>
+                  <button title="Remove" onClick={() => deleteSource(source)} className="rounded border border-line p-2 text-red-600 hover:bg-red-50 dark:border-slate-700 dark:hover:bg-red-950"><Trash2 size={15} /></button>
+                </div>
+              )
+            ];
+          })}
         />
       </Panel>
     </div>
@@ -413,12 +476,12 @@ function Field({ label, value, onChange, type = "text" }) {
 function Table({ headers, rows }) {
   return (
     <div className="mt-3 overflow-x-auto">
-      <table className="w-full text-left text-sm">
-        <thead className="border-b border-line text-xs uppercase text-slate-500 dark:border-slate-800 dark:text-slate-400">
+      <table className="w-full text-left text-sm text-ink dark:text-slate-100">
+        <thead className="border-b border-line bg-slate-50 text-xs uppercase text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
           <tr>{headers.map((header) => <th key={header} className="px-3 py-2 font-medium">{header}</th>)}</tr>
         </thead>
-        <tbody>
-          {rows.map((row, index) => <tr key={index} className="border-b border-slate-100 last:border-0 dark:border-slate-800">{row.map((cell, cellIndex) => <td key={cellIndex} className="px-3 py-2 align-top">{cell}</td>)}</tr>)}
+        <tbody className="divide-y divide-slate-100 bg-white dark:divide-slate-800 dark:bg-slate-900">
+          {rows.map((row, index) => <tr key={index} className="last:border-0 hover:bg-slate-50 dark:hover:bg-slate-800/70">{row.map((cell, cellIndex) => <td key={cellIndex} className="px-3 py-2 align-top text-slate-700 dark:text-slate-100">{cell}</td>)}</tr>)}
         </tbody>
       </table>
     </div>
