@@ -16,7 +16,7 @@ export function AdminPage() {
   return (
     <div className="flex h-screen bg-slate-50 text-ink dark:bg-slate-950 dark:text-slate-100">
       <aside className="w-60 shrink-0 border-r border-line bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-        <div className="px-3 py-3 text-sm font-semibold">Admin Module</div>
+        <div className="px-3 py-3 text-sm font-semibold">Admin Console</div>
         <div className="space-y-1">
           {nav.map(([id, label, Icon]) => (
             <button key={id} onClick={() => setTab(id)} className={`flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm ${tab === id ? "bg-teal-50 text-brand dark:bg-teal-950" : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
@@ -321,9 +321,9 @@ function SourcesSync() {
     await load();
   }
   return (
-    <div className="grid gap-5 xl:grid-cols-[420px_1fr]">
+    <div className="space-y-5">
       <Panel title="Add source">
-        <form onSubmit={createSource}>
+        <form onSubmit={createSource} className="pt-5">
           <label className="block text-sm font-medium">Type</label>
           <select value={type} onChange={(event) => setType(event.target.value)} className="mt-1 w-full rounded border border-line bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950">
             <option value="confluence">Confluence</option>
@@ -417,10 +417,10 @@ function Audit() {
             <option value="message">Message</option>
             <option value="source">Source</option>
           </select>
-          <input type="datetime-local" value={filters.date_from} onChange={(event) => setFilters({ ...filters, date_from: event.target.value })} className="rounded border border-line bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950" aria-label="From date" />
-          <input type="datetime-local" value={filters.date_to} onChange={(event) => setFilters({ ...filters, date_to: event.target.value })} className="rounded border border-line bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950" aria-label="To date" />
+          {/* <input type="datetime-local" value={filters.date_from} onChange={(event) => setFilters({ ...filters, date_from: event.target.value })} className="rounded border border-line bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950" aria-label="From date" />
+          <input type="datetime-local" value={filters.date_to} onChange={(event) => setFilters({ ...filters, date_to: event.target.value })} className="rounded border border-line bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950" aria-label="To date" /> */}
           <button onClick={load} className="rounded bg-brand px-4 py-2 text-sm font-medium text-white">Apply</button>
-          {/* <button onClick={exportExcel} className="inline-flex items-center justify-center gap-2 rounded border border-line px-4 py-2 text-sm hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"><Download size={16} /> Excel</button> */}
+          <button onClick={exportExcel} className="inline-flex items-center justify-center gap-2 rounded border border-line px-4 py-2 text-sm hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"><Download size={16} /> Excel</button>
         </div>
         <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">{total} audit records found.</p>
       </Panel>
