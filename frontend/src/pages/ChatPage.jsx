@@ -17,8 +17,14 @@ export function ChatPage() {
 
   useEffect(() => { void loadConversations(); }, []);
   useEffect(() => {
+    const newConversation = searchParams.get("new");
     const conversation = searchParams.get("conversation");
     const suggestedQuestion = searchParams.get("question");
+    if (newConversation) {
+      newChat();
+      setQuestion("");
+      return;
+    }
     if (conversation) void openConversation(conversation);
     if (suggestedQuestion) setQuestion(suggestedQuestion);
   }, [searchParams]);
@@ -74,7 +80,7 @@ export function ChatPage() {
 
   return (
     <div className="flex h-screen bg-slate-50 dark:bg-slate-950 dark:text-slate-100">
-      <aside className="hidden w-72 shrink-0 border-r border-line bg-white md:block dark:border-slate-800 dark:bg-slate-900">
+      {/* <aside className="hidden w-72 shrink-0 border-r border-line bg-white md:block dark:border-slate-800 dark:bg-slate-900">
         <div className="flex h-16 items-center justify-between border-b border-line px-4 dark:border-slate-800">
           <span className="font-semibold">Conversations</span>
           <button title="New chat" onClick={newChat} className="rounded border border-line p-2 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"><MessageSquarePlus size={17} /></button>
@@ -86,14 +92,15 @@ export function ChatPage() {
             </button>
           ))}
         </div>
-      </aside>
+      </aside> */}
       <section className="flex min-w-0 flex-1 flex-col">
-        <div className="border-b border-line bg-white px-5 py-4 dark:border-slate-800 dark:bg-slate-900">
+        {/* <div className="border-b border-line bg-white px-5 py-4 dark:border-slate-800 dark:bg-slate-900">
           <h1 className="font-semibold">Knowledge Assistant</h1>
           <p className="text-sm text-slate-600 dark:text-slate-400">Answers are constrained to indexed Confluence and Jira knowledge.</p>
-        </div>
+        </div> */}
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
-          {messages.length === 0 && <div className="mx-auto mt-20 max-w-xl text-center text-slate-600 dark:text-slate-400">Ask a question about connected enterprise knowledge.</div>}
+          {messages.length === 0 && <div className="mx-auto mt-20 max-w-xl text-center text-slate-600 dark:text-slate-400"><h1 className="font-bold">Knowledge Assistant</h1></div>}
+          {messages.length === 0 && <div className="mx-auto max-w-xl text-center text-slate-600 dark:text-slate-400">Answers are constrained to indexed Confluence and Jira knowledge.</div>}
           {messages.map((message) => <MessageBubble key={message.id} message={message} />)}
           <div ref={bottomRef} />
         </div>
